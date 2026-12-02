@@ -2,6 +2,8 @@ package com.basar.filebridge.host
 
 import android.app.*
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.IBinder
 import android.util.Base64
@@ -18,6 +20,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 
 class HostForegroundService : Service() {
 
@@ -38,7 +41,7 @@ class HostForegroundService : Service() {
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
-        startForeground(NOTIFICATION_ID, buildNotification("চালু হচ্ছে…"))
+        startForeground(NOTIFICATION_ID, buildNotification("চালু হচ্ছে..."))
 
         password = PasswordStore(applicationContext).get().orEmpty()
         if (password.isEmpty()) {
@@ -66,7 +69,7 @@ class HostForegroundService : Service() {
             MessageType.HOST_REGISTERED -> {
                 isSharing.value = true
                 registerFailed.value = false
-                updateNotification("পাসওয়ার্ড দিয়ে কানেক্ট হওয়ার অপেক্ষায়…")
+                updateNotification("পাসওয়ার্ড দিয়ে কানেক্ট হওয়ার অপেক্ষায়...")
             }
             MessageType.REGISTER_FAILED -> {
                 isSharing.value = false
@@ -78,7 +81,7 @@ class HostForegroundService : Service() {
             }
             MessageType.PEER_DISCONNECTED -> {
                 isClientConnected.value = false
-                updateNotification("পাসওয়ার্ড দিয়ে কানেক্ট হওয়ার অপেক্ষায়…")
+                updateNotification("পাসওয়ার্ড দিয়ে কানেক্ট হওয়ার অপেক্ষায়...")
             }
             "encrypted" -> {
                 val inner = runCatching { PasswordCrypto.decrypt(password, envelope) }.getOrNull()
@@ -104,11 +107,47 @@ class HostForegroundService : Service() {
                 val path = msg.getString("path")
                 sendFileInChunks(requestId, path)
             }
+            "THUMBNAIL_REQUEST" -> {
+                val path = msg.getString("path")
+                sendThumbnail(path)
+            }
         }
     }
 
     private fun sendEncrypted(inner: JSONObject) {
         relay.send(PasswordCrypto.encrypt(password, inner.toString()).toString())
+    }
+
+    private fun sendThumbnail(path: String) {
+        try {
+            val bytes = FileRepository.readFileBytes(path)
+            if (bytes == null) {
+                sendEncrypted(JSONObject().put("type", "THUMBNAIL_ERROR").put("path", path))
+                return
+            }
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            var sample = 1
+            while (bounds.outWidth / sample > 200 || bounds.outHeight / sample > 200) {
+                sample *= 2
+            }
+            val options = BitmapFactory.Options().apply { inSampleSize = sample }
+            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+            if (bitmap == null) {
+                sendEncrypted(JSONObject().put("type", "THUMBNAIL_ERROR").put("path", path))
+                return
+            }
+            val out = ByteArrayOutputStream()
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 60, out)
+            sendEncrypted(
+                JSONObject()
+                    .put("type", "THUMBNAIL_RESPONSE")
+                    .put("path", path)
+                    .put("base64", Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP))
+            )
+        } catch (e: Exception) {
+            sendEncrypted(JSONObject().put("type", "THUMBNAIL_ERROR").put("path", path))
+        }
     }
 
     private fun sendFileInChunks(requestId: String, path: String) {
