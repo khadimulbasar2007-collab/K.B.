@@ -21,7 +21,9 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.InsertDriveFile
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -30,10 +32,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.core.content.FileProvider
 import com.basar.filebridge.client.ClientSession
@@ -46,6 +50,7 @@ import com.basar.filebridge.ui.theme.FileBridgeBackgroundGradient
 import com.basar.filebridge.ui.theme.FileBridgeButtonGradient
 import com.basar.filebridge.ui.theme.TextMuted
 import com.basar.filebridge.ui.theme.TextWhite
+import com.basar.filebridge.ui.theme.VividPurple
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -114,6 +119,7 @@ private fun ConnectedClient(password: String, onForgetPassword: () -> Unit, onBa
     val entries by session.currentEntries.collectAsState()
     val path by session.currentPath.collectAsState()
     val downloadState by session.downloadState.collectAsState()
+    val thumbnails by session.thumbnails.collectAsState()
 
     var previewBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     var activePath by remember { mutableStateOf<String?>(null) }
@@ -215,11 +221,13 @@ private fun ConnectedClient(password: String, onForgetPassword: () -> Unit, onBa
                                 entry = entry,
                                 isDownloading = isActive,
                                 progressText = progressText,
+                                thumbnailBytes = thumbnails[entry.path],
                                 onOpenFolder = { session.openFolder(entry.path) },
                                 onReview = {
                                     activePath = entry.path
                                     session.download(entry)
-                                }
+                                },
+                                onRequestThumbnail = { session.requestThumbnail(entry.path) }
                             )
                         }
                     }
@@ -330,9 +338,23 @@ private fun FileRow(
     entry: FileEntry,
     isDownloading: Boolean,
     progressText: String?,
+    thumbnailBytes: ByteArray?,
     onOpenFolder: () -> Unit,
-    onReview: () -> Unit
+    onReview: () -> Unit,
+    onRequestThumbnail: () -> Unit
 ) {
+    var requestedThumbnail by remember(entry.path) { mutableStateOf(false) }
+    LaunchedEffect(entry.path, thumbnailBytes) {
+        if (!entry.isDirectory && isImageFile(entry.name) && thumbnailBytes == null && !requestedThumbnail) {
+            requestedThumbnail = true
+            onRequestThumbnail()
+        }
+    }
+
+    val thumbBitmap = remember(thumbnailBytes) {
+        thumbnailBytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+    }
+
     Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = DarkCard),
@@ -343,40 +365,76 @@ private fun FileRow(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable { if (entry.isDirectory) onOpenFolder() else onReview() }
-                    .padding(14.dp),
+                    .padding(if (entry.isDirectory) 18.dp else 14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = if (entry.isDirectory) Icons.Filled.Folder else Icons.Filled.InsertDriveFile,
-                    contentDescription = null,
-                    tint = if (entry.isDirectory) CyanAccent else TextMuted
-                )
-                Spacer(Modifier.width(12.dp))
+                val iconBg = when {
+                    entry.isDirectory -> FileBridgeButtonGradient
+                    isVideoFile(entry.name) -> androidx.compose.ui.graphics.Brush.linearGradient(listOf(ElectricBlue, VividPurple))
+                    else -> androidx.compose.ui.graphics.Brush.linearGradient(listOf(VividPurple, CyanAccent))
+                }
+                Box(
+                    modifier = Modifier
+                        .size(if (entry.isDirectory) 44.dp else 40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(iconBg),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (thumbBitmap != null) {
+                        Image(
+                            bitmap = thumbBitmap.asImageBitmap(),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Icon(
+                            imageVector = when {
+                                entry.isDirectory -> Icons.Filled.Folder
+                                isImageFile(entry.name) -> Icons.Filled.Image
+                                isVideoFile(entry.name) -> Icons.Filled.Videocam
+                                else -> Icons.Filled.InsertDriveFile
+                            },
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(if (entry.isDirectory) 24.dp else 20.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(entry.name, color = TextWhite, fontWeight = FontWeight.Medium)
+                    Text(
+                        entry.name,
+                        color = TextWhite,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = if (entry.isDirectory) 17.sp else 15.sp
+                    )
                     if (!entry.isDirectory) {
                         Text("${entry.sizeBytes / 1024} KB", color = TextMuted, style = MaterialTheme.typography.bodySmall)
                     }
                 }
                 if (entry.isDirectory) {
-                    Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = TextMuted)
+                    Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = TextMuted, modifier = Modifier.size(26.dp))
                 }
             }
             if (!entry.isDirectory) {
-                Box(modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 12.dp)) {
+                Box(
+                    modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
+                    contentAlignment = Alignment.CenterStart
+                ) {
                     Button(
                         onClick = onReview,
                         enabled = !isDownloading,
                         colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue),
                         shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth().height(46.dp)
+                        modifier = Modifier.fillMaxWidth(0.55f).height(40.dp)
                     ) {
                         if (isDownloading) {
-                            Text(if (progressText != null) "আনা হচ্ছে… $progressText" else "আনা হচ্ছে…")
+                            Text(if (progressText != null) "আনা হচ্ছে… $progressText" else "আনা হচ্ছে…", fontSize = 13.sp)
                         } else {
-                            Icon(Icons.Filled.Visibility, contentDescription = null)
-                            Spacer(Modifier.width(8.dp))
-                            Text("দেখুন")
+                            Icon(Icons.Filled.Visibility, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("দেখুন", fontSize = 13.sp)
                         }
                     }
                 }
