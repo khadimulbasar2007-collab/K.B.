@@ -4,9 +4,7 @@ import com.basar.filebridge.model.FileEntry
 import com.basar.filebridge.model.toFileEntries
 import com.basar.filebridge.net.MessageType
 import com.basar.filebridge.net.RelayClient
-import com.basar.filebridge.net.downloadRequestMessage
 import com.basar.filebridge.net.joinMessage
-import com.basar.filebridge.net.listRequestMessage
 import com.basar.filebridge.security.PasswordCrypto
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONObject
@@ -33,6 +31,7 @@ class ClientSession(private val password: String) {
     val currentPath = MutableStateFlow("")
     val currentEntries = MutableStateFlow<List<FileEntry>>(emptyList())
     val downloadState = MutableStateFlow<DownloadState>(DownloadState.Idle)
+    val thumbnails = MutableStateFlow<Map<String, ByteArray>>(emptyMap())
 
     private val relay = RelayClient()
     private var activeRequestId: String? = null
@@ -69,6 +68,10 @@ class ClientSession(private val password: String) {
                 .put("requestId", requestId)
                 .put("path", entry.path)
         )
+    }
+
+    fun requestThumbnail(path: String) {
+        sendEncrypted(JSONObject().put("type", "THUMBNAIL_REQUEST").put("path", path))
     }
 
     private fun sendEncrypted(inner: JSONObject) {
@@ -117,6 +120,12 @@ class ClientSession(private val password: String) {
                 if (requestId == activeRequestId) {
                     downloadState.value = DownloadState.Failed(msg.optString("message", "failed"))
                 }
+            }
+            "THUMBNAIL_RESPONSE" -> {
+                val path = msg.getString("path")
+                val base64 = msg.getString("base64")
+                val bytes = android.util.Base64.decode(base64, android.util.Base64.NO_WRAP)
+                thumbnails.value = thumbnails.value + (path to bytes)
             }
         }
     }
