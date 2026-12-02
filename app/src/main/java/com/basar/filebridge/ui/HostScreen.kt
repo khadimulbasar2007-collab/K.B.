@@ -29,6 +29,18 @@ import com.basar.filebridge.ui.theme.FileBridgeBackgroundGradient
 import com.basar.filebridge.ui.theme.TextMuted
 import com.basar.filebridge.ui.theme.TextWhite
 
+private const val RECOVERY_EMAIL = "khadimulbasar2007@gmail.com"
+
+private fun sendPasswordEmail(context: android.content.Context, password: String) {
+    val intent = Intent(Intent.ACTION_SEND).apply {
+        type = "message/rfc822"
+        putExtra(Intent.EXTRA_EMAIL, arrayOf(RECOVERY_EMAIL))
+        putExtra(Intent.EXTRA_SUBJECT, "FileBridge Host পাসওয়ার্ড")
+        putExtra(Intent.EXTRA_TEXT, "আপনার FileBridge Host পাসওয়ার্ড: $password")
+    }
+    context.startActivity(Intent.createChooser(intent, "ইমেইল পাঠান"))
+}
+
 @Composable
 fun HostScreen(onBack: () -> Unit) {
     val context = LocalContext.current
@@ -128,7 +140,14 @@ fun HostScreen(onBack: () -> Unit) {
                                 Spacer(Modifier.height(8.dp))
                                 Text("⚠️ এই পাসওয়ার্ড দিয়ে আরেকটা Host চালু আছে।", color = Color(0xFFFFB84D))
                             }
+
                             Spacer(Modifier.height(20.dp))
+                            OutlinedButton(
+                                onClick = { sendPasswordEmail(context, savedPassword!!) },
+                                border = BorderStroke(1.dp, CyanAccent)
+                            ) { Text("📧 পাসওয়ার্ড Gmail-এ পাঠান", color = CyanAccent) }
+
+                            Spacer(Modifier.height(10.dp))
                             OutlinedButton(
                                 onClick = {
                                     context.stopService(Intent(context, HostForegroundService::class.java))
